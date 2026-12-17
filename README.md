@@ -11,7 +11,7 @@ Documentation for connecting sensors and the scan data format is in [docs/](docs
 
 A Python module that gives experimenters a simple, synchronous interface to
 RadioHound sensor nodes through the RadioHound HTTP API
-(`radiohound2.ee.nd.edu`). You don't have to handle any MQTT callbacks. It
+(`radiohound2.ee.nd.edu`). It
 covers zero-span and band scans, raw time-domain captures, and sweeps stepped
 by the server or by the node.
 
@@ -21,8 +21,9 @@ by the server or by the node.
 before anything is sent, since it is almost certainly a value in Hz by mistake
 (`freq=915e6` instead of `915`).
 
-**Requirements:** `numpy` and `requests`, plus `matplotlib` for the plotting
-examples. Run your script from `scripts/`, or copy `radiohound.py` next to it.
+**Requirements:** `numpy` and `requests`. To use the module, your script only
+needs to be able to import `radiohound.py`: put the file in the same folder as
+your script, or in any folder on your `PYTHONPATH`.
 
 | Function | Returns |
 |---|---|
@@ -36,44 +37,45 @@ examples. Run your script from `scripts/`, or copy `radiohound.py` next to it.
 
 ```python
 import numpy as np
-import matplotlib.pyplot as plt
 import requests
-from radiohound import scan, raw, sweep, join_windows, is_online, SweepIncomplete
+import radiohound
 
-MAC = "3484e4f58836"   # WI-Lab, RadioHound board at Notre Dame
+MAC = "XXXXXXXXXXXX"   # your node's MAC address: 12 hex digits, no colons
 ```
 
 **Check the node before an experiment**
 ```python
-if not is_online(MAC):
+if not radiohound.is_online(MAC):
     raise SystemExit("node is offline")
 ```
 
 **Quick look at one frequency (zero-span, the node's native window)**
 ```python
-r = scan(MAC, freq=915)              # MHz; about 24 MHz around 915 MHz on this node
-plt.plot(r.frequencies / 1e6, 10 * np.log10(r.data) + 30)   # data is watts per bin -> dBm
-plt.xlabel("MHz"); plt.ylabel("dBm"); plt.show()
+r = radiohound.scan(MAC, freq=915)              # MHz; window width depends on the node
+dbm = 10 * np.log10(r.data) + 30     # data is watts per bin -> dBm
+peak = dbm.argmax()
+print(r.data.size, "bins from", r.frequencies[0] / 1e6, "to", r.frequencies[-1] / 1e6, "MHz")
+print("max", dbm[peak], "dBm at", r.frequencies[peak] / 1e6, "MHz")
 ```
 
 **One spectrum of a whole band, stitched on the node**
 ```python
-r = scan(MAC, fmin=902, fmax=928, timeout=20)   # or freq=915, span=26
+r = radiohound.scan(MAC, fmin=902, fmax=928, timeout=20)   # or freq=915, span=26
 print(r.data.size, "bins from", r.metadata["fmin"], "to", r.metadata["fmax"])   # Hz
 ```
 
 **Raw time-domain capture, saved for offline processing**
 ```python
-cap = raw(MAC, freq=915, n_samples=65536)
+cap = radiohound.raw(MAC, freq=915, n_samples=65536)
 np.save("capture_915MHz.npy", cap.samples)
 print(cap.sample_rate, cap.metadata["capture_duration_s"])
 ```
 
-**Streaming sweep: plot live, stop early when a signal shows up**
+**Streaming sweep: watch windows as they arrive, stop early when a signal shows up**
 ```python
 threshold_w = 1e-9
-for w in sweep(MAC, fmin=2400, fmax=2500, doBlock=False):
-    plt.plot(w.frequencies / 1e6, w.data); plt.pause(0.01)
+for w in radiohound.sweep(MAC, fmin=2400, fmax=2500, doBlock=False):
+    print(f"{w.frequencies[0] / 1e6:.1f}-{w.frequencies[-1] / 1e6:.1f} MHz, max {w.data.max():.2e} W")
     if w.data.max() > threshold_w:
         print("signal near", w.frequencies[w.data.argmax()] / 1e6, "MHz")
         break                        # closes the connection, which stops the sweep
@@ -81,11 +83,11 @@ for w in sweep(MAC, fmin=2400, fmax=2500, doBlock=False):
 
 **Full sweep, joined into one spectrum (or stitched on the node)**
 ```python
-result = sweep(MAC, fmin=4400, fmax=4448)        # warns if any window failed
+result = radiohound.sweep(MAC, fmin=4400, fmax=4448)        # warns if any window failed
 print("complete:", result.complete, "windows:", len(result))
-freqs, power = join_windows(result)
+freqs, power = radiohound.join_windows(result)
 
-r = sweep(MAC, fmin=4400, fmax=4448, stepping="node", timeout=20)   # faster, one ScanResult
+r = radiohound.sweep(MAC, fmin=4400, fmax=4448, stepping="node", timeout=20)   # faster, one ScanResult
 ```
 
 **Long unattended runs: tag measurements with `batch` and handle errors**
@@ -93,8 +95,8 @@ r = sweep(MAC, fmin=4400, fmax=4448, stepping="node", timeout=20)   # faster, on
 results = {}
 for batch, gain in enumerate([0, 3, 6, 9]):
     try:
-        results[gain] = sweep(MAC, fmin=400, fmax=1700, gain=gain, batch=batch, strict=True)
-    except SweepIncomplete as e:
+        results[gain] = radiohound.sweep(MAC, fmin=400, fmax=1700, gain=gain, batch=batch, strict=True)
+    except radiohound.SweepIncomplete as e:
         print("sweep stopped early:", e.error)
         results[gain] = e.results     # keep what was captured
     except requests.exceptions.HTTPError as e:
